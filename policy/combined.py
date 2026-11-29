@@ -32,6 +32,11 @@ def select_route(text):
     return family, text
 
 
+def stayed_at_home(answer):
+    actions = answer.get("actions", ()) if answer.get("type") == "action_chunk" else [answer]
+    return all(all(abs(delta) < 1e-6 for delta in action["values"]) for action in actions)
+
+
 class CombinedPolicy(Policy):
     def load(self):
         self.base = RouterPolicy()
@@ -45,6 +50,13 @@ class CombinedPolicy(Policy):
         self.sessions = OrderedDict()
         self.lock = Lock()
 
+    def new_posefit(self):
+        delegate = PoseFitPolicy()
+        delegate._perc = self.stack._perc
+        delegate._env = OfflineEnvAdapter()
+        delegate.ready = True
+        return delegate
+
     def act(self, obs):
         ep, step = str(obs["episode_id"]), int(obs["step"])
         with self.lock:
@@ -55,15 +67,25 @@ class CombinedPolicy(Policy):
                     self.sessions.popitem(last=False)
                 route, text = select_route(str(obs.get("instruction", "")))
                 if route in ("stack", "tray"):
-                    delegate = PoseFitPolicy()
-                    delegate._perc = self.stack._perc
-                    delegate._env = OfflineEnvAdapter()
-                    delegate.ready = True
+                    delegate = self.new_posefit()
                 else:
                     delegate = self.stand if route == "stand" else self.base
                 self.sessions[ep] = delegate, text, {}
             self.sessions.move_to_end(ep)
             delegate, text, replies = self.sessions[ep]
             if step not in replies:
-                replies[step] = delegate.act({**obs, "instruction": text})
+                packet = {**obs, "instruction": text}
+                answer = delegate.act(packet)
+                if delegate is self.base and step <= 5 and stayed_at_home(answer):
+                    state = self.base.rc.episodes.get(ep)
+                    bolt_then_nut = state and [(goal["shape"], goal["seat"]) for goal in state.goals] == [
+                        ("bolt", "hole"), ("nut", "pocket")]
+                    lookup_failed = bolt_then_nut and any("look failed (" in note for note in state.notes)
+                    if lookup_failed and all(stayed_at_home(previous) for previous in replies.values()):
+                        # All commands so far held the initial pose. PoseFit can take new
+                        # camera views and locate the targets from a different angle.
+                        delegate = self.new_posefit()
+                        self.sessions[ep] = delegate, text, replies
+                        answer = delegate.act(packet)
+                replies[step] = answer
             return replies[step]
