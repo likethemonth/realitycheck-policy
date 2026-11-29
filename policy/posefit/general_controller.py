@@ -50,7 +50,8 @@ BOX_BODIES = (
 DOWN = np.array([0.0, 0.0, -1.0])
 UP = np.array([0.0, 0.0, 1.0])
 OPEN_TIP_DEPTH = 0.115          # gripperframe site above open fingertips' lowest point
-MIN_TIP_Z = 0.003               # keep open fingertips clear of the table
+CLOSED_TIP_DEPTH = 0.127        # gripperframe site above closed 2F-140 fingertips' lowest point
+MIN_TIP_Z = 0.009               # keep closed 2F-140 fingertips clear of the table (prevents >150N stops)
 GRASP_MIN_OPENING = 0.095       # empty closed jaws read ~0.073; held parts >= 0.12
 MAX_GRASP_RETRIES = 2
 
@@ -323,6 +324,19 @@ class SafeArm:
         raw_dq = (self._sol - self.q_cmd) * speed
         return self.apply_safety(raw_dq, speed_cap=speed_cap)
 
+    @staticmethod
+    def _clamp_table_z(target: np.ndarray, Rd: np.ndarray, grip: float) -> np.ndarray:
+        """Unified 2F-140 four-bar fingertip Z-floor guard: never drive fingertips into the table."""
+        if float(Rd[2, 2]) < -0.75:
+            g = float(np.clip(grip, 0.0, 1.0))
+            tip_d = CLOSED_TIP_DEPTH - (CLOSED_TIP_DEPTH - OPEN_TIP_DEPTH) * g
+            min_z = tip_d + 0.0025
+            if target[2] < min_z:
+                out = target.copy()
+                out[2] = min_z
+                return out
+        return target
+
     # Generator motion primitives: yield (dq, gripper) once per control step.
     def move(self, target_fn, Rd: np.ndarray, grip: float, tol: float = 0.006,
              timeout: int = 180, speed: float = 1.0, stall_tol: float | None = None):
@@ -331,7 +345,8 @@ class SafeArm:
         comp = np.zeros(3)
         cap = FLANGE_SPEED_EMPTY if grip > 0.5 else FLANGE_SPEED_CAP
         for t in range(timeout):
-            target = np.asarray(target_fn() if callable(target_fn) else target_fn, dtype=float)
+            raw_t = np.asarray(target_fn() if callable(target_fn) else target_fn, dtype=float)
+            target = self._clamp_table_z(raw_t, Rd, grip)
             yield self.step_to(target + comp, Rd, speed, speed_cap=cap), grip
             cur = self.pos
             dist = float(np.linalg.norm(cur - target))
@@ -356,7 +371,7 @@ class SafeArm:
         return False
 
     def hold(self, target: np.ndarray, Rd: np.ndarray, grip: float, steps: int):
-        target = np.asarray(target, dtype=float)
+        target = self._clamp_table_z(np.asarray(target, dtype=float), Rd, grip)
         cap = FLANGE_SPEED_EMPTY if grip > 0.5 else FLANGE_SPEED_CAP
         for _ in range(max(1, int(round(steps)))):
             yield self.step_to(target, Rd, speed_cap=cap), grip
@@ -675,8 +690,8 @@ class GeneralController:
             return _f
 
         yield from self._go(tip_target(0.035), R1, 0.0, tol=0.005, timeout=90, stall_tol=0.012)
-        yield from self._go(tip_target(0.010), R1, 0.0, tol=0.0012, timeout=70, speed=0.50, stall_tol=0.005)
-        yield from self._go(tip_target(-tip_insert), R1, 0.0, tol=0.003, timeout=90, speed=0.50, stall_tol=0.025)
+        yield from self._go(tip_target(0.010), R1, 0.0, tol=0.0012, timeout=70, speed=0.42, stall_tol=0.005)
+        yield from self._go(tip_target(-tip_insert), R1, 0.0, tol=0.003, timeout=95, speed=0.36, stall_tol=0.025)
         # If bolt tip caught on the bore rim (e.g. under pose noise), spiral-nudge to seat it
         if env.bolt_points(part_id)["tip"][2] > seat.top_z - 0.015:
             spiral = (
@@ -727,10 +742,10 @@ class GeneralController:
                 g = pos.copy()
 
             R0 = down_frame(close)
-            gz = max(g[2] - 0.002 * attempt, MIN_TIP_Z) + OPEN_TIP_DEPTH
-            hover_z = max(gz + 0.07, pts["tip"][2] + OPEN_TIP_DEPTH + 0.03)
+            gz = max(g[2] - 0.002 * attempt + OPEN_TIP_DEPTH, CLOSED_TIP_DEPTH + 0.001)
+            hover_z = max(gz + 0.07, pts["tip"][2] + CLOSED_TIP_DEPTH + 0.03)
             yield from self._go(np.r_[g[:2], hover_z], R0, 1.0, tol=0.012, timeout=110)
-            yield from self._go(np.r_[g[:2], gz], R0, 1.0, tol=0.006, timeout=90, speed=0.70)
+            yield from self._go(np.r_[g[:2], gz], R0, 1.0, tol=0.006, timeout=90, speed=0.50)
             yield from arm.hold(np.r_[g[:2], gz], R0, 0.0, 9)
             yield from self._go(np.r_[g[:2], lift_z], R0, 0.0, tol=0.014, timeout=100)
 
@@ -850,19 +865,19 @@ class GeneralController:
             return _f
 
         yield from self._go(nut_target(0.030), R1, 0.0, tol=0.004, timeout=80, stall_tol=0.010)
-        yield from self._go(nut_target(0.010), R1, 0.0, tol=0.0009, timeout=65, speed=0.50, stall_tol=0.004)
-        yield from self._go(nut_target(0.0015), R1, 0.0, tol=0.0012, timeout=65, speed=0.42, stall_tol=0.016)
+        yield from self._go(nut_target(0.010), R1, 0.0, tol=0.0009, timeout=65, speed=0.45, stall_tol=0.004)
+        yield from self._go(nut_target(0.0015), R1, 0.0, tol=0.0012, timeout=65, speed=0.30, stall_tol=0.014)
         here = arm.pos
         yield from arm.hold(here, R1, 1.0, 8)
         yield from self._go(np.r_[here[:2], here[2] + 0.045], R1, 1.0, tol=0.012, timeout=35)
         # If nut caught slightly crooked on the chamfered hex pocket rim, gently press straight down to seat flush
         if env.part_pose(part_id)[0][2] > nut_z + 0.003:
             # Closed 2F-140 fingertips extend ~127 mm below gripperframe (vs 115 mm open)
-            closed_tip_depth = 0.127
+            closed_tip_depth = CLOSED_TIP_DEPTH
             press_above = np.r_[pocket, seat.top_z + closed_tip_depth + 0.035]
-            press_down = np.r_[pocket, nut_z + 0.5 * part.thickness + closed_tip_depth - 0.002]
+            press_down = np.r_[pocket, max(nut_z + 0.5 * part.thickness + closed_tip_depth + 0.0005, seat.top_z + closed_tip_depth - 0.001)]
             yield from arm.move(press_above, R1, 0.0, tol=0.006, timeout=30)
-            yield from arm.move(press_down, R1, 0.0, tol=0.003, timeout=35, speed=0.40, stall_tol=0.010)
+            yield from arm.move(press_down, R1, 0.0, tol=0.003, timeout=35, speed=0.25, stall_tol=0.010)
             yield from arm.hold(arm.pos, R1, 0.0, 4)
             yield from arm.move(press_above, R1, 1.0, tol=0.012, timeout=30)
         if not getattr(self, "_is_last_goal", False):
@@ -914,9 +929,11 @@ class GeneralController:
             self.stage = f"{part_id}_grasp"
             pos, _ = env.part_pose(part_id)
             R0 = down_frame(arm.close_dir())
-            gz = max(pos[2] - 0.002 * attempt, MIN_TIP_Z) + OPEN_TIP_DEPTH
+            # 2F-140 four-bar fingers extend ~125-127 mm when closing on a 60 mm washer;
+            # keep gripperframe >= 0.126 m so fingertips never press into the table (>150 N).
+            gz = max(pos[2] + CLOSED_TIP_DEPTH - 0.0015 - 0.001 * attempt, CLOSED_TIP_DEPTH - 0.001)
             yield from self._go(np.r_[pos[:2], gz + 0.055], R0, 1.0, tol=0.010, timeout=80)
-            yield from self._go(np.r_[pos[:2], gz], R0, 1.0, tol=0.006, timeout=80, speed=0.65)
+            yield from self._go(np.r_[pos[:2], gz], R0, 1.0, tol=0.006, timeout=80, speed=0.60)
             yield from arm.hold(np.r_[pos[:2], gz], R0, 0.0, 9)
             yield from self._go(np.r_[pos[:2], lift_z], R0, 0.0, tol=0.012, timeout=80)
             if self._grasp_ok():
@@ -928,26 +945,30 @@ class GeneralController:
         R1 = down_frame(arm.close_dir())
         if seat.kind == "tray":
             yield from self._go(np.r_[target_xy, lift_z], R1, 0.0, tol=0.012, timeout=90)
-            drop_z = seat.top_z + OPEN_TIP_DEPTH + 0.045
+            # Stay above the adjacent raised fixture block (~0.115 m) so fingers never clip the block wall
+            drop_z = max(seat.top_z + CLOSED_TIP_DEPTH + 0.045, 0.245)
             yield from self._go(np.r_[target_xy, drop_z], R1, 0.0, tol=0.010, timeout=80)
             yield from arm.hold(np.r_[target_xy, drop_z], R1, 1.0, 7)
             if not getattr(self, "_is_last_goal", False):
                 yield from self._go(np.r_[target_xy, lift_z], R1, 1.0, tol=0.015, timeout=60)
         else:
             wz = seat.top_z + 0.5 * part.thickness
+            min_place_z = seat.top_z + CLOSED_TIP_DEPTH + 0.0015
 
             def washer_target(dz: float):
                 def _f():
                     off = env.part_pose(part_id)[0] - arm.pos
-                    return np.r_[target_xy, wz + dz] - off
+                    tgt = np.r_[target_xy, wz + dz] - off
+                    tgt[2] = max(float(tgt[2]), min_place_z)
+                    return tgt
                 return _f
 
             yield from self._go(washer_target(0.035), R1, 0.0, tol=0.004, timeout=90, stall_tol=0.010)
-            # Release slightly above the seat so a small error in the estimated fixture
-            # height does not drive the held washer or fingertips into the fixture.
-            yield from self._go(washer_target(0.009), R1, 0.0, tol=0.002, timeout=70, speed=0.28)
+            yield from self._go(washer_target(0.002), R1, 0.0, tol=0.0015, timeout=70, speed=0.45, stall_tol=0.008)
             here = arm.pos
-            yield from arm.hold(here, R1, 1.0, 7)
+            # Two-stage ramped release: gently unclamp first so four-bar fingers don't fling the washer
+            yield from arm.hold(here, R1, 0.55, 3)
+            yield from arm.hold(here, R1, 1.0, 5)
             yield from self._go(np.r_[here[:2], lift_z], R1, 1.0, tol=0.015, timeout=60)
 
     # ---------------------------------------------------------------- Hidden Pattern 2: washer onto standing bolt
@@ -964,7 +985,7 @@ class GeneralController:
             self.stage = f"{washer_id}_grasp"
             pos, _ = env.part_pose(washer_id)
             R0 = down_frame(arm.close_dir())
-            gz = max(pos[2] - 0.002 * attempt, MIN_TIP_Z) + OPEN_TIP_DEPTH
+            gz = max(pos[2] + CLOSED_TIP_DEPTH - 0.0015 - 0.001 * attempt, CLOSED_TIP_DEPTH - 0.001)
             yield from self._go(np.r_[pos[:2], gz + 0.055], R0, 1.0, tol=0.010, timeout=80)
             yield from self._go(np.r_[pos[:2], gz], R0, 1.0, tol=0.006, timeout=80, speed=0.65)
             yield from arm.hold(np.r_[pos[:2], gz], R0, 0.0, 9)

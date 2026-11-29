@@ -22,43 +22,64 @@ import numpy as np
 # ---------------------------------------------------------------------------
 
 PART_RE = re.compile(r"\b(bolts?|nuts?|washers?)\b")
-SEAT_RE = re.compile(r"\b(tray|hex pocket|pocket|hole|bore)\b")
+SEAT_RE = re.compile(r"\b(trays?|hex pockets?|pockets?|holes?|bores?)\b")
 NEAR_RE = re.compile(r"\b(?:nearer|nearest|closer|closest)\s+(?:to\s+)?the\s+(tray|robot|base)\b")
 FAR_RE = re.compile(r"\b(?:farther|further|farthest|furthest)\s+(?:from\s+)?the\s+(tray|robot|base)\b")
-SMALL_RE = re.compile(r"\b(small|smaller|smallest|short|shorter|shortest|thin|thinner|thinnest|little)\b")
-LARGE_RE = re.compile(r"\b(large|larger|largest|big|bigger|biggest|long|longer|longest|thick|thicker|thickest)\b")
+SMALL_RE = re.compile(r"\b(small|smaller|smallest|short|shorter|shortest|thin|thinner|thinnest|little|littlest)\b")
+MIDDLE_RE = re.compile(r"\b(middle(?:[\s-]sized|[\s-]length)?|mid[\s-]length|mid[\s-]sized|medium(?:[\s-]sized|[\s-]length)?|median)\b|\bneither\s+(?:the\s+)?(?:shortest|smallest|longest|largest)\s+nor\s+(?:the\s+)?(?:longest|largest|shortest|smallest)\b")
+LARGE_RE = re.compile(r"\b(large|larger|largest|big|bigger|biggest|long|longer|longest|thick|thicker|thickest|widest)\b")
 STAND_RE = re.compile(r"\b(stand|standing|upright|vertical(?:ly)?|upside[\s-]down|inverted|on its head|head down|head-down)\b")
 STACK_RE = re.compile(r"\b(onto|over|around|through|on top of)\b")
+PLURAL_RE = re.compile(r"\b(all(?:\s+(?:three|two|four|\d+))?|both|each|every)\b")
 SIZE_BEFORE_RE = re.compile(r"\bm(\d{2})(?:x\d+)?\s+(?:\w+\s+)?$")
 SIZE_AFTER_RE = re.compile(r"^\w+\s+m(\d{2})(?:x\d+)?\b")
 SEAT_SIZE_RE = re.compile(r"\bm(\d{2})\s+(?:hex\s+)?(?:bore|hole|pocket)\b")
 SEAT_SIZE_WORD_RE = re.compile(
-    r"\b(?:small|smaller|smallest|large|larger|largest|big|bigger|biggest)\s+"
+    r"\b(?:small|smaller|smallest|middle|middle-sized|medium|large|larger|largest|big|bigger|biggest|widest)\s+"
     r"(?:m\d{2}\s+)?(?:hex\s+)?(?:hole|bore|pocket|tray)\b"
 )
-BASE_MENTION_RE = re.compile(r"\b(?:through|onto|over|around|on top of)\s+(?:the|it|its)\s+(?:m\d{2}\s+)?$")
+BASE_MENTION_RE = re.compile(r"\b(?:through|onto|over|around|on top of)\s+(?:the|it|its)\s+(?:(?:standing|upright|vertical)\s+)?(?:m\d{2}\s+)?$")
 
 _SYNONYMS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bbore_m(\d{2})\b", re.I), r"m\1 bore"),
+    (re.compile(r"\bhex_m(\d{2})\b", re.I), r"m\1 hex pocket"),
     (re.compile(r"\b(?:cap\s+screws?|hex(?:agonal)?\s+bolts?|screws?)\b", re.I), "bolt"),
     (re.compile(r"\bhex(?:agonal)?\s+nuts?\b", re.I), "nut"),
-    (re.compile(r"\b(?:flat\s+washers?|spacers?|shims?|rings?)\b", re.I), "washer"),
+    (re.compile(r"\b(?:flat\s+washers?|flat\s+rings?|spacers?|shims?|rings?)\b", re.I), "washer"),
     (re.compile(r"\b(?:bin|dish|catch\s+tray|flat\s+tray)\b", re.I), "tray"),
     (re.compile(r"\b(?:hex(?:agonal)?\s+(?:recess|socket|seat|slot)|recess)\b", re.I), "hex pocket"),
     (re.compile(r"\b(?:circular|round|vertical)\s+(?:hole|bore)\b", re.I), "bore"),
-    (re.compile(r"\b(bore|hole|pocket)\s+for\s+(?:(?:an?|the)\s+)?(m\d{2})\b", re.I), r"\2 \1"),
+    (re.compile(r"\bopening\b", re.I), "bore"),
+    (re.compile(r"\b(bore|hole|pocket)\s+for\s+(?:(?:an?|the)\s+)?(m\d{2})\b(?!\s+(?:bolt|nut|washer))", re.I), r"\2 \1"),
     (re.compile(r"\b(\d{2})[\s-]*(?:mm|millimetres?|millimeters?)\b", re.I), r"m\1"),
     (re.compile(r"\b(m\d{2})\s*[xX]\s*(\d+)\b", re.I), r"\1x\2"),
 )
 
 _ENCIRCLE_RE = re.compile(
-    r"\b(?:encircle|surround|ring)\s+(?:the\s+)?((?:standing\s+|upright\s+|m\d{2}\s+)*bolt)\s+with\s+(?:the\s+)?((?:m\d{2}\s+)*washer)\b",
+    r"\b(?:encircle|surround|ring)\s+(?:the\s+)?((?:standing\s+|upright\s+|vertical\s+|m\d{2}\s+)*bolt)\s+with\s+(?:the\s+)?((?:m\d{2}\s+)*washer)\b",
+    re.I,
+)
+_COVER_FILL_RE = re.compile(
+    r"\b(?:cover|fill)\s+(?:the\s+)?((?:matching\s+|largest\s+|biggest\s+|widest\s+|middle(?:-sized)?\s+|smallest\s+|m\d{2}\s+)*(?:hex\s+pocket|pocket|bore|hole|tray))\s+with\s+(?:the\s+)?((?:smaller\s+|shorter\s+|larger\s+|longer\s+|middle(?:-sized)?\s+|m\d{2}\s+)*(?:bolt|nut|washer)s?)\b",
+    re.I,
+)
+_SEAT_FOR_PART_RE = re.compile(
+    r"\b((?:matching\s+|largest\s+|biggest\s+|widest\s+|middle(?:-sized)?\s+|smallest\s+|m\d{2}\s+)*(?:hex\s+pocket|pocket|bore|hole|tray))\s+for\s+(?:the\s+)?((?:smaller\s+|shorter\s+|larger\s+|longer\s+|middle(?:-sized)?\s+|m\d{2}\s+)*(?:bolt|nut|washer)s?)\b",
+    re.I,
+)
+_WITH_WASHER_UNDER_RE = re.compile(
+    r"\b(?:insert|seat|put|place)\s+(?:the\s+)?((?:m\d{2}\s+)*bolt)\s+into\s+(?:the\s+)?((?:m\d{2}\s+)*(?:bore|hole))\s+with\s+(?:the\s+)?((?:m\d{2}\s+)*washer)\s+under(?:neath)?\s+its\s+head\b",
     re.I,
 )
 
 _NEG_CLAUSE_RE = re.compile(
-    r"(?:,?\s*\bwithout\s+(?:disturbing|touching|moving|knocking|tipping)\b[^.;?!]*"
+    r"(?:,?\s*\bwithout\s+(?:disturbing|touching|moving|knocking|tipping|nudging)\b[^.;?!]*"
     r"|,\s*\bleaving\b[^.;?!]*\b(?:untouched|alone|on\s+the\s+table)\b[^.;?!]*"
-    r"|,\s*\bnot\s+the\b[^.;?!]*)",
+    r"|,?\s*\(\s*not\s+in\s+[^)]*\)"
+    r"|,\s*\bnot\s+(?:in\s+)?(?:a|the)\b[^.;?!]*"
+    r"|\band\s+(?:do\s+not|don't)\s+(?:touch|move)\b[^.;?!]*"
+    r"|\bleave\b[^,.;?!]*\b(?:alone|untouched|on\s+the\s+table|where\s+it\s+is|where\s+they\s+are)\b\s*(?:,?\s*and\s+|,\s*)?"
+    r"|\b(?:the\s+)?(?:other|longer|shorter|smaller|larger|m\d{2})\s+(?:bolt|nut|washer)s?\s+(?:stays?|remains?)\s+(?:on\s+the\s+table|behind|untouched)\b\s*[;,]*\s*)",
     re.I,
 )
 _PROHIBITIVE_SENT_RE = re.compile(
@@ -68,7 +89,7 @@ _PROHIBITIVE_SENT_RE = re.compile(
     re.I,
 )
 _BEFORE_FRONT_RE = re.compile(r"^before\s+([^,.;?!]+?),\s+([^.;?!]+?)([.?!]?)$", re.I)
-_AFTER_MID_RE = re.compile(r"^([^,.;?!]+?)\s+(?:after|once)\s+([^.;?!]+?)([.?!]?)$", re.I)
+_AFTER_MID_RE = re.compile(r"^([^,.;?!]+?)\s+(?:after|once)\s+(?!that\b)([^.;?!]+?)([.?!]?)$", re.I)
 
 _KIT_SIZE_RE = re.compile(r"m(\d{2})", re.I)
 
@@ -94,6 +115,16 @@ def _normalise_text(text: str) -> str:
     for pat, repl in _SYNONYMS:
         out = pat.sub(repl, out)
     out = _ENCIRCLE_RE.sub(r"place the \2 around the \1", out)
+    out = _WITH_WASHER_UNDER_RE.sub(r"place the \3 over the \2, then insert the \1 through the \3 into the \2", out)
+    # Normalize "fill the X with Y and the Z with W" (second conjunct without repeated verb)
+    out = re.sub(
+        r"\b((?:matching\s+|largest\s+|biggest\s+|widest\s+|middle(?:-sized)?\s+|smallest\s+|m\d{2}\s+)*(?:hex\s+pocket|pocket|bore|hole|tray))\s+with\s+(?:the\s+)?((?:smaller\s+|shorter\s+|larger\s+|longer\s+|middle(?:-sized)?\s+|m\d{2}\s+)*(?:bolt|nut|washer)s?)\b",
+        r"place the \2 in the \1",
+        out,
+        flags=re.I,
+    )
+    out = _COVER_FILL_RE.sub(r"place the \2 in the \1", out)
+    out = _SEAT_FOR_PART_RE.sub(r"place the \2 in the \1", out)
     # Handle reversed temporal clauses ("Before A, B" -> "B, then A"; "A after B" -> "B, then A")
     m = _BEFORE_FRONT_RE.match(out)
     if m and PART_RE.search(m.group(1).lower()) and PART_RE.search(m.group(2).lower()):
@@ -135,9 +166,22 @@ def parse_instruction(instruction: str) -> list[dict[str, Any]]:
         after = [s for s in seats if pos < s[0] < nxt]
         seat_word = after[0][1] if after else None
         window = SEAT_SIZE_WORD_RE.sub(" ", masked[prev:pos + 12])
-        size_rel = "small" if SMALL_RE.search(window) else "large" if LARGE_RE.search(window) else None
-        spatial = next((w for s, e, w in spatial_spans if prev <= s < nxt + 40 and s > pos - 40), None)
         clause = masked[pos:nxt]
+        # Check "neither shortest nor longest" in clause too
+        if MIDDLE_RE.search(window) or MIDDLE_RE.search(clause):
+            size_rel = "middle"
+        elif SMALL_RE.search(window):
+            size_rel = "small"
+        elif LARGE_RE.search(window):
+            size_rel = "large"
+        else:
+            size_rel = None
+        spatial = next((w for s, e, w in spatial_spans if prev <= s < nxt + 40 and s > pos - 40), None)
+        plural_win = masked[max(prev, pos - 24):pos + 8]
+        is_plural = bool(PLURAL_RE.search(plural_win))
+        order_dir = "desc" if re.search(r"\bfrom\s+(?:longest|largest|biggest)\s+to\s+(?:shortest|smallest)\b|\bdescending\b", clause) else (
+            "asc" if re.search(r"\bfrom\s+(?:shortest|smallest)\s+to\s+(?:longest|largest)\b|\bascending\b", clause) else None
+        )
 
         on = None
         m = STACK_RE.search(clause)
@@ -152,10 +196,15 @@ def parse_instruction(instruction: str) -> list[dict[str, Any]]:
 
         seat_kind = {
             "tray": "tray",
+            "trays": "tray",
             "hole": "hole",
+            "holes": "hole",
             "bore": "hole",
+            "bores": "hole",
             "hex pocket": "pocket",
+            "hex pockets": "pocket",
             "pocket": "pocket",
+            "pockets": "pocket",
         }.get(seat_word)
 
         mb = SIZE_BEFORE_RE.search(masked[max(prev, pos - 16):pos])
@@ -163,6 +212,20 @@ def parse_instruction(instruction: str) -> list[dict[str, Any]]:
         size_mm = int((mb or ma).group(1)) if (mb or ma) else None
         ms = SEAT_SIZE_RE.search(clause)
         seat_mm = int(ms.group(1)) if ms else None
+        if seat_mm is None and seat_kind == "hole":
+            if re.search(r"\b(?:middle(?:-sized)?|medium)\s+(?:hole|bore)\b", clause):
+                seat_mm = 24
+            elif re.search(r"\b(?:largest|biggest|widest)\s+(?:hole|bore)\b", clause):
+                seat_mm = 30
+            elif re.search(r"\b(?:smallest|narrowest)\s+(?:hole|bore)\b", clause):
+                seat_mm = 16
+        elif seat_mm is None and seat_kind == "pocket":
+            if re.search(r"\b(?:middle(?:-sized)?|medium)\s+(?:hex\s+)?pocket\b", clause):
+                seat_mm = 30
+            elif re.search(r"\b(?:largest|biggest|widest)\s+(?:hex\s+)?pocket\b", clause):
+                seat_mm = 36
+            elif re.search(r"\b(?:smallest)\s+(?:hex\s+)?pocket\b", clause):
+                seat_mm = 24
 
         clauses.append({
             "shape": shape,
@@ -171,10 +234,23 @@ def parse_instruction(instruction: str) -> list[dict[str, Any]]:
             "spatial": spatial,
             "seat_kind": seat_kind,
             "seat_mm": seat_mm,
-            "pose": "standing" if (STAND_RE.search(clause) and on is None) else None,
+            "pose": "standing" if (STAND_RE.search(clause) and on is None and seat_kind == "tray") else None,
             "on": on,
             "ordered": ordered,
+            "plural": is_plural,
+            "order_dir": order_dir,
         })
+
+    # Propagate shared seat backward ("Move the M16 bolt and the M24 bolt into the tray" /
+    # "Seat both the M30 nut and the M36 nut in their matching hex pockets")
+    for i in range(len(clauses) - 2, -1, -1):
+        cur, nxt_c = clauses[i], clauses[i + 1]
+        if cur["seat_kind"] is None and cur["on"] is None and cur["shape"] == nxt_c["shape"]:
+            if nxt_c["seat_kind"] is not None and (cur["size_mm"] is not None or cur["size_rel"] is not None):
+                if cur["size_mm"] != nxt_c["size_mm"] or cur["size_rel"] != nxt_c["size_rel"]:
+                    cur["seat_kind"] = nxt_c["seat_kind"]
+                    cur["plural"] = False
+                    nxt_c["plural"] = False
 
     # Merge back-references ("Pick up the bolt and place it in the tray")
     merged: list[dict[str, Any]] = []
@@ -403,10 +479,13 @@ def _select_part(
         key_fn = lambda p: float(np.linalg.norm(p["xy"] - ref_xy))
         cands = [min(cands, key=key_fn) if direction == "near" else max(cands, key=key_fn)]
 
-    # 3. Relative size ("smaller", "larger", "shorter", "longer")
+    # 3. Relative size ("smaller", "middle", "larger", "shorter", "longer")
     size_rel = clause.get("size_rel")
     if size_rel == "small" and len(cands) > 1:
         cands = [min(cands, key=lambda p: p["scale"])]
+    elif size_rel == "middle" and len(cands) >= 3:
+        ordered_c = sorted(cands, key=lambda p: p["scale"])
+        cands = [ordered_c[len(ordered_c) // 2]]
     elif size_rel == "large" and len(cands) > 1:
         cands = [max(cands, key=lambda p: p["scale"])]
 
@@ -434,24 +513,58 @@ def route_task_detailed(
     used_seats: set[str] = set()
 
     for clause in clauses:
-        part = _select_part(clause, parts, fixture_seats, used_parts, used_seats, base)
+        # Expand plural quantifiers ("all three bolts", "both nuts", "each bolt")
+        if clause.get("plural") and clause.get("size_mm") is None and clause.get("size_rel") is None:
+            shape = clause["shape"]
+            seat_kind = clause.get("seat_kind") or "tray"
+            cands = [p for p in parts if p["shape"] == shape and p["id"] not in used_parts]
+            if seat_kind in ("hole", "pocket"):
+                fitting = [p for p in cands if _fits_any_seat(p, seat_kind, fixture_seats, used_seats)]
+                if fitting:
+                    cands = fitting
+            reverse = (clause.get("order_dir") != "asc")
+            cands = sorted(cands, key=lambda p: p["scale"], reverse=reverse)
+            for p in cands:
+                sid = _matching_seat(p, seat_kind, None, fixture_seats, used_seats)
+                if sid is None:
+                    continue
+                routed.append(RoutedGoal(
+                    part_id=p["id"],
+                    target_seat=sid,
+                    shape=p["shape"],
+                    pose=clause.get("pose"),
+                    on=None,
+                    ordered=bool(clause.get("ordered") or clause.get("order_dir")),
+                ))
+                used_parts.add(p["id"])
+                if sid != "tray":
+                    used_seats.add(sid)
+            continue
+
+        eff_used_seats = set() if clause.get("on") else used_seats
+        part = _select_part(clause, parts, fixture_seats, used_parts, eff_used_seats, base)
         if part is None:
             continue
         seat_kind = clause.get("seat_kind")
         if seat_kind is None and clause.get("on"):
-            # Stack on another part (no fixture seat)
+            # Stack on another part (no fixture seat) — resolve generic shape to actual part_id
+            on_val = clause.get("on")
+            if on_val in ("bolt", "nut", "washer"):
+                base_p = next((p for p in parts if p["shape"] == on_val and p["id"] != part["id"]), None)
+                if base_p is not None:
+                    on_val = base_p["id"]
             routed.append(RoutedGoal(
                 part_id=part["id"],
                 target_seat="",
                 shape=part["shape"],
                 pose=clause.get("pose"),
-                on=clause.get("on"),
+                on=on_val,
                 ordered=bool(clause.get("ordered")),
             ))
             used_parts.add(part["id"])
             continue
 
-        seat_id = _matching_seat(part, seat_kind or "tray", clause.get("seat_mm"), fixture_seats, used_seats)
+        seat_id = _matching_seat(part, seat_kind or "tray", clause.get("seat_mm"), fixture_seats, eff_used_seats)
         if seat_id is None:
             continue
         routed.append(RoutedGoal(
@@ -466,10 +579,8 @@ def route_task_detailed(
         if seat_id != "tray":
             used_seats.add(seat_id)
 
-    # Normalize stacked washer+bolt over a bore (Hidden Pattern 1):
-    # If any goal places a bolt "on" a washer (or both washer & bolt target a bore),
-    # guarantee ordered [(washer -> bore), (bolt -> bore, on=washer)].
-    bolt_on_washer = next((g for g in routed if g.shape == "bolt" and g.on and "washer" in g.on), None)
+    # Normalize stacked washer+bolt over a bore while preserving any additional non-stack goals (e.g. stack + nut)
+    bolt_on_washer = next((g for g in routed if g.shape == "bolt" and g.on and ("washer" in g.on or any(p["id"] == g.on and p["shape"] == "washer" for p in parts))), None)
     if bolt_on_washer is not None:
         w_part = next((p for p in parts if p["shape"] == "washer"), None)
         b_part = next((p for p in parts if p["id"] == bolt_on_washer.part_id), None)
@@ -479,18 +590,27 @@ def route_task_detailed(
             )
             if not bore_seat:
                 bore_seat = _matching_seat(b_part, "hole_vertical", None, fixture_seats, set()) or "bore_m30"
-            return [
+            stack_ids = {w_part["id"], b_part["id"]}
+            others = [g for g in routed if g.part_id not in stack_ids]
+            stack_goals = [
                 RoutedGoal(part_id=w_part["id"], target_seat=bore_seat, shape="washer", ordered=True),
                 RoutedGoal(part_id=b_part["id"], target_seat=bore_seat, shape="bolt", on=w_part["id"], ordered=True),
             ]
+            # Preserve relative order if another goal came before the stack
+            first_stack_idx = next((i for i, g in enumerate(routed) if g.part_id in stack_ids), 0)
+            before = [g for g in routed[:first_stack_idx] if g.part_id not in stack_ids]
+            after = [g for g in routed[first_stack_idx:] if g.part_id not in stack_ids]
+            return before + stack_goals + after
     # Also handle phrasing where washer matched "on:bolt" while bolt also targets a bore
-    w_on_b = next((g for g in routed if g.shape == "washer" and g.on and "bolt" in g.on), None)
+    w_on_b = next((g for g in routed if g.shape == "washer" and g.on and ("bolt" in g.on or any(p["id"] == g.on and p["shape"] == "bolt" for p in parts))), None)
     b_bore = next((g for g in routed if g.shape == "bolt" and g.target_seat and g.target_seat.startswith("bore_")), None)
     if w_on_b is not None and b_bore is not None:
+        stack_ids = {w_on_b.part_id, b_bore.part_id}
+        others = [g for g in routed if g.part_id not in stack_ids]
         return [
             RoutedGoal(part_id=w_on_b.part_id, target_seat=b_bore.target_seat, shape="washer", ordered=True),
             RoutedGoal(part_id=b_bore.part_id, target_seat=b_bore.target_seat, shape="bolt", on=w_on_b.part_id, ordered=True),
-        ]
+        ] + others
 
     # Fallback: if instruction parsing produced nothing and goal_images supplies explicit hints
     if not routed and isinstance(goal_images, dict) and "goals" in goal_images:

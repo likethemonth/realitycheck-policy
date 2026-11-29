@@ -752,28 +752,43 @@ def estimate_fixture_pose(
         pose = FixturePose(FIXTURE_ORIGIN[0], FIXTURE_ORIGIN[1], NOMINAL_YAW)
         return FixtureEstimate(pose=pose, seats=seats_for(spec, pose), cost=1.0, wall_sec=time.time() - t0, masks=masks)
 
+    x_nom, y_nom, yaw_nom = FIXTURE_ORIGIN[0], FIXTURE_ORIGIN[1], NOMINAL_YAW
+    max_dxy = 0.12
+    max_dyaw = math.radians(35.0)
+
+    def _out_of_bounds(p: np.ndarray) -> bool:
+        return (
+            abs(float(p[0]) - x_nom) > max_dxy
+            or abs(float(p[1]) - y_nom) > max_dxy
+            or abs(float(p[2]) - yaw_nom) > max_dyaw
+        )
+
     def cost_1x(p: np.ndarray) -> float:
+        if _out_of_bounds(p):
+            return 2.0
         R = Rz(float(p[2])).T
         t = [float(p[0]), float(p[1]), 0.0]
         pts = [P @ R + t for P in _FIXTURE_PIECES]
         return sum(1.0 - iou(hulls_roi_1x(pts, c, bb), o, k) for o, k, c, bb in rois) / len(rois)
 
     def cost_2x(p: np.ndarray) -> float:
+        if _out_of_bounds(p):
+            return 2.0
         R = Rz(float(p[2])).T
         t = [float(p[0]), float(p[1]), 0.0]
         pts = [P @ R + t for P in _FIXTURE_PIECES]
         return sum(1.0 - iou(hulls_roi(pts, c, bb), o, k) for o, k, c, bb in rois) / len(rois)
 
-    x_nom, y_nom, yaw_nom = FIXTURE_ORIGIN[0], FIXTURE_ORIGIN[1], NOMINAL_YAW
     best = None
-    for dyaw in np.radians([-16, -8, 0, 8, 16]):
+    for dyaw in np.radians([-24, -16, -8, 0, 8, 16, 24]):
         p0 = [x_nom, y_nom, yaw_nom + float(dyaw)]
         c_val = cost_1x(np.array(p0))
         if best is None or c_val < best[0]:
             best = (c_val, p0)
 
-    res1 = minimize(cost_1x, best[1], method="Powell", options={"xtol": 5e-4, "ftol": 1e-4, "maxfev": 100})
-    res = minimize(cost_2x, res1.x, method="Powell", options={"xtol": 1e-4, "ftol": 1e-5, "maxfev": 60})
+    bounds = [(x_nom - max_dxy, x_nom + max_dxy), (y_nom - max_dxy, y_nom + max_dxy), (yaw_nom - max_dyaw, yaw_nom + max_dyaw)]
+    res1 = minimize(cost_1x, best[1], method="Powell", bounds=bounds, options={"xtol": 5e-4, "ftol": 1e-4, "maxfev": 120})
+    res = minimize(cost_2x, res1.x, method="Powell", bounds=bounds, options={"xtol": 1e-4, "ftol": 1e-5, "maxfev": 70})
     pose = FixturePose(float(res.x[0]), float(res.x[1]), float(res.x[2]))
     return FixtureEstimate(
         pose=pose,
