@@ -18,6 +18,10 @@ def select_route(text):
         text = primary
     goals = parse_goals(text)
     family = family_of(goals)
+    if (family not in ("stand", "stack") and len(goals) == 1 and goals[0]["seat"] == "tray"
+            and goals[0]["shape"] in ("bolt", "washer") and not goals[0].get("on")
+            and goals[0].get("pose") != "standing"):
+        return "tray", text
     if family not in ("stand", "stack"):
         return "base", text
     normal = canonical(text)
@@ -50,7 +54,7 @@ class CombinedPolicy(Policy):
                 if len(self.sessions) >= 8:
                     self.sessions.popitem(last=False)
                 route, text = select_route(str(obs.get("instruction", "")))
-                if route == "stack":
+                if route in ("stack", "tray"):
                     delegate = PoseFitPolicy()
                     delegate._perc = self.stack._perc
                     delegate._env = OfflineEnvAdapter()
