@@ -774,6 +774,19 @@ def estimate_fixture_pose(
 
     res1 = minimize(cost_1x, best[1], method="Powell", options={"xtol": 5e-4, "ftol": 1e-4, "maxfev": 100})
     res = minimize(cost_2x, res1.x, method="Powell", options={"xtol": 1e-4, "ftol": 1e-5, "maxfev": 60})
+    # A near-square fixture can align to the wrong edge. Test the other
+    # orientations around the fitted centre against all observed wrist masks.
+    if res.fun > 0.045:
+        angles = np.array([-np.pi / 2, np.pi / 2, np.pi])
+        alternatives = [res.x + [0.0, 0.0, angle] for angle in angles]
+        alternative = min(alternatives, key=cost_1x)
+        coarse = minimize(cost_1x, alternative, method="Powell",
+                          options={"xtol": 5e-4, "ftol": 1e-4, "maxfev": 100})
+        if coarse.fun < res.fun + 0.015:
+            refined = minimize(cost_2x, coarse.x, method="Powell",
+                               options={"xtol": 1e-4, "ftol": 1e-5, "maxfev": 60})
+            if refined.fun + .002 < res.fun:
+                res = refined
     pose = FixturePose(float(res.x[0]), float(res.x[1]), float(res.x[2]))
     return FixtureEstimate(
         pose=pose,
