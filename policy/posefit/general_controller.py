@@ -689,6 +689,8 @@ class GeneralController:
                 return np.r_[hole[0] + dxy[0], hole[1] + dxy[1], seat.top_z + dz] - off
             return _f
 
+        # Center the tip over the bore above the washer before lowering the wrist.
+        yield from self._go(tip_target(0.075), R1, 0.0, tol=0.004, timeout=65, stall_tol=0.008)
         yield from self._go(tip_target(0.035), R1, 0.0, tol=0.005, timeout=90, stall_tol=0.012)
         yield from self._go(tip_target(0.010), R1, 0.0, tol=0.0012, timeout=70, speed=0.42, stall_tol=0.005)
         yield from self._go(tip_target(-tip_insert), R1, 0.0, tol=0.003, timeout=95, speed=0.36, stall_tol=0.025)
