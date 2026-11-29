@@ -161,7 +161,8 @@ class PoseFitPolicy(Policy):
         instruction = str(obs.get("instruction", ""))
         if self._perc is not None:
             self._survey_perc = [self._perc.predict(fr.rgb) for fr in self._survey_frames]
-            fix_est = estimate_fixture_pose(self._survey_frames, perc_results=self._survey_perc)
+            fix_est = estimate_fixture_pose(self._survey_frames, perc_results=self._survey_perc,
+                                            seat_detector=getattr(self, "_seat_detector", None))
             discovered = discover_and_fit_parts(
                 self._survey_frames, self._survey_perc, fix_est, instruction=instruction
             )

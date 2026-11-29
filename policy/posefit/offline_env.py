@@ -721,10 +721,42 @@ def segment_cyan_fixture(rgb: np.ndarray) -> np.ndarray:
     return filled(out)
 
 
+def fixture_from_landmarks(frames, detector):
+    """Estimate planar pose from high-confidence labelled seats across wrist views."""
+    from ..rc_v1.geometry import KEYPOINTS, keypoint_local3, fit_fixture_pose
+
+    local, world, weights = [], [], []
+    for frame in frames:
+        points = detector.detect_seats(frame.rgb)
+        if points is None:
+            continue
+        for label, (u, v, confidence) in zip(KEYPOINTS, points):
+            if confidence < .65 or min(u, v) <= 0:
+                continue
+            pt = keypoint_local3(label)
+            local.append(pt[:2])
+            world.append(ray_table([u, v], frame.cam, pt[2]))
+            weights.append(confidence)
+    if len(local) < 4:
+        return None
+    local, world, weights = np.asarray(local), np.asarray(world), np.asarray(weights)
+    mask = np.ones(len(local), dtype=bool)
+    for _ in range(2):
+        if mask.sum() < 4 or np.linalg.matrix_rank(local[mask] - local[mask].mean(0)) < 2:
+            return None
+        x, y, yaw = fit_fixture_pose(local[mask], world[mask], weights[mask])
+        residual = np.linalg.norm(local @ Rz(yaw)[:2, :2].T + [x, y] - world, axis=1)
+        mask = residual <= .012
+    if mask.sum() < 4 or np.median(residual[mask]) > .006:
+        return None
+    return np.array([x, y, yaw])
+
+
 def estimate_fixture_pose(
     frames: Sequence[SurveyFrame],
     perc_results: Sequence[Any] | None = None,
     spec: dict[str, Any] = FIXTURE_SPEC,
+    seat_detector=None,
 ) -> FixtureEstimate:
     """Fit fixture (x, y, yaw) from wrist RGB cyan masks (with YOLO fixture mask fallback)."""
     t0 = time.time()
@@ -787,6 +819,14 @@ def estimate_fixture_pose(
                                options={"xtol": 1e-4, "ftol": 1e-5, "maxfev": 60})
             if refined.fun + .002 < res.fun:
                 res = refined
+    if seat_detector is not None and res.fun > .035:
+        hint = fixture_from_landmarks(frames, seat_detector)
+        if hint is not None:
+            seeded = minimize(cost_2x, hint, method="Powell",
+                              options={"xtol": 1e-4, "ftol": 1e-5, "maxfev": 55})
+            yaw_disagreement = abs(np.arctan2(np.sin(res.x[2]-hint[2]), np.cos(res.x[2]-hint[2])))
+            if seeded.fun < res.fun or (yaw_disagreement > .6 and seeded.fun <= res.fun + .015):
+                res = seeded
     pose = FixturePose(float(res.x[0]), float(res.x[1]), float(res.x[2]))
     return FixtureEstimate(
         pose=pose,

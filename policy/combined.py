@@ -53,6 +53,7 @@ class CombinedPolicy(Policy):
                 if route == "stack":
                     delegate = PoseFitPolicy()
                     delegate._perc = self.stack._perc
+                    delegate._seat_detector = self.base.rc.perc
                     delegate._env = OfflineEnvAdapter()
                     delegate.ready = True
                 else:
