@@ -19,7 +19,7 @@ def select_route(text):
     goals = parse_goals(text)
     family = family_of(goals)
     if (family not in ("stand", "stack") and len(goals) == 1 and goals[0]["seat"] == "tray"
-            and goals[0]["shape"] in ("bolt", "washer") and not goals[0].get("on")
+            and goals[0]["shape"] == "washer" and not goals[0].get("on")
             and goals[0].get("pose") != "standing"):
         return "tray", text
     if family not in ("stand", "stack"):
