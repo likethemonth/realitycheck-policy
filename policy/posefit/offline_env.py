@@ -1052,6 +1052,28 @@ def discover_and_fit_parts(
             fit = _fit_candidates_for(obs, cares, cams, cand_cls, states)
             if fit is not None and (best_clut is None or fit[0] < best_clut[0]):
                 best_clut = (fit[0], ci, fit, used, mconf)
+        # A front view can label a flat washer as a nut. Compare its silhouette
+        # with the clutter candidates before choosing the washer for a bolt stack.
+        if sh == "washer" and "bolt" in inst_l and "nut" not in inst_l:
+            best_cost = min(best_clut[0], 0.42) if best_clut else 0.42
+            replacement = None
+            for index, part in enumerate(discovered):
+                if KIT_SPECS[part.part_class].shape != "nut":
+                    continue
+                masks, visible, cameras, views, confidence = cluster_fit_data[part.name]
+                fit = _fit_candidates_for(masks, visible, cameras, cand_cls, states)
+                if fit is not None and fit[0] < min(best_cost, part.cost):
+                    best_cost = fit[0]
+                    replacement = index, fit, views, confidence
+            if replacement is not None:
+                index, (cost, cls, state, pos, rot), views, confidence = replacement
+                previous = discovered[index]
+                name = f"{cls}_0"
+                discovered[index] = DiscoveredPart(name, cls, state, pos, rot, cost, views, confidence)
+                cluster_fit_data[name] = cluster_fit_data.pop(previous.name)
+                class_counts[previous.part_class] -= 1
+                class_counts[cls] = 1
+                continue
         if best_clut is not None and best_clut[0] < 0.42:
             cst, ci, (_, fit_cls, fit_state, est_pos, est_rot), used, mconf = best_clut
             clutter_clusters.pop(ci)
