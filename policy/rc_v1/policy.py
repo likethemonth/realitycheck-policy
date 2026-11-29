@@ -447,6 +447,9 @@ class NataliePolicyV1(Policy):
             return action
         self._deadline = time.monotonic() + self.ACT_SOFT_BUDGET_S
         try:
+            if st.mover is not None and st.gi < len(st.goals):
+                goal = st.goals[st.gi]
+                st.mover.slow_tray_lower = goal["seat"] == "tray" and goal["shape"] == "bolt"
             action = self._act(st, obs)
         except Exception as exc:  # never crash the episode: hold still and say why in the log
             import traceback
@@ -775,7 +778,7 @@ class NataliePolicyV1(Policy):
                 ax_local = seat_local("bore_m24") - seat_local("bore_m30")
                 c, s = np.cos(yaw), np.sin(yaw)
                 tray_axis = np.array([c * ax_local[0] - s * ax_local[1], s * ax_local[0] + c * ax_local[1]])
-                stages = place_in_tray_stages(self.kin, q, st.grasp_rot, tray, tray_axis, held_opening=opening)
+                stages = place_in_tray_stages(self.kin, q, st.grasp_rot, tray, tray_axis, held_opening=opening, shape=goal["shape"])
             elif goal["seat"] == "pocket":
                 stages = nut_place_stages(self.kin, q, st.target, st.grasp_rot, st.grasp_point, st.fixture,
                                           goal_seat(goal, st.target.part_id))

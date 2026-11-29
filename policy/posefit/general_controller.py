@@ -943,7 +943,9 @@ class GeneralController:
                 return _f
 
             yield from self._go(washer_target(0.035), R1, 0.0, tol=0.004, timeout=90, stall_tol=0.010)
-            yield from self._go(washer_target(0.0015), R1, 0.0, tol=0.0012, timeout=70, speed=0.55)
+            # Release slightly above the seat so a small error in the estimated fixture
+            # height does not drive the held washer or fingertips into the fixture.
+            yield from self._go(washer_target(0.009), R1, 0.0, tol=0.002, timeout=70, speed=0.28)
             here = arm.pos
             yield from arm.hold(here, R1, 1.0, 7)
             yield from self._go(np.r_[here[:2], lift_z], R1, 1.0, tol=0.015, timeout=60)

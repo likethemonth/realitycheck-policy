@@ -79,6 +79,7 @@ class Mover:
         self.box_ids = [kin.model.body(n).id for n in BOX_BODIES]
         self.after_lift = None   # optional callable(opening) -> bool: False drops the rest (empty grasp)
         self.box_holds = 0
+        self.slow_tray_lower = False
 
     def load(self, stages: list[Stage]) -> None:
         self.stages, self.i, self.steps, self.still, self.last_opening = list(stages), 0, 0, 0, None
@@ -114,8 +115,11 @@ class Mover:
         kin.mj.mj_jacBody(kin.model, kin.data, jp, None, self.flange)
         lead = nxt - q                                   # where the servo will drive the arm next
         speed = float(np.linalg.norm(jp[:, :6] @ lead)) / CONTROL_DT
-        if speed > FLANGE_SPEED_CAP:
-            lead = lead * (FLANGE_SPEED_CAP / speed)
+        cap = FLANGE_SPEED_CAP
+        if self.slow_tray_lower and not self.done and self.stages[self.i].name == "lower":
+            cap = min(cap, 0.04435)
+        if speed > cap:
+            lead = lead * (cap / speed)
         nxt = q + lead
         dq_out = np.clip(nxt - base, -0.05, 0.05)
         # Never command a pose with a joint origin outside the safety box: shrink the step, else hold.
@@ -175,12 +179,16 @@ def pick_stages(kin: Kinematics, q, pinch_xy, axis_xy) -> list[Stage]:
 
 
 def place_in_tray_stages(kin: Kinematics, q, grasp_rot: np.ndarray, tray_xy, tray_axis_xy,
-                         held_opening: float | None = None) -> list[Stage]:
+                         held_opening: float | None = None, shape: str = "") -> list[Stage]:
     kin.set_joints(q)
     rot = tool_rotation(tray_axis_xy, grasp_rot)
     release = RELEASE_OPENING if held_opening is None else min(1.0, max(RELEASE_OPENING, held_opening + RELEASE_MARGIN))
+    # The washer can be released while both pads are still above the rim.
+    height = 0.14 if shape == "washer" else RELEASE_Z
+    if shape == "washer":
+        release = 1.0
     return [Stage("carry", at(tray_xy, HOVER_Z), rot, 0.0, 220, "reached"),
-            Stage("lower", at(tray_xy, RELEASE_Z), rot, 0.0, 90, "reached"),
-            Stage("release", at(tray_xy, RELEASE_Z), rot, release, 120, "still"),
+            Stage("lower", at(tray_xy, height), rot, 0.0, 90, "reached"),
+            Stage("release", at(tray_xy, height), rot, release, 120, "still"),
             Stage("retreat", at(tray_xy, HOVER_Z), rot, release, 80, "count"),
             Stage("wait", at(tray_xy, HOVER_Z), rot, 1.0, 80, "count")]
